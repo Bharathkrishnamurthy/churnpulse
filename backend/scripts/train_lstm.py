@@ -30,7 +30,7 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from app.ml.lstm_model import ChurnLSTM, save_checkpoint  # noqa: E402
+from app.ml.lstm_model import ChurnLSTM, prior_odds_offset, save_checkpoint  # noqa: E402
 from app.ml.preprocessing import (  # noqa: E402
     FEATURE_COLUMNS,
     build_customer_windows,
@@ -129,24 +129,31 @@ def train_pipeline(
     X_val_t = torch.from_numpy(X_val).to(device)
     X_test_t = torch.from_numpy(X_test).to(device)
 
-    # Positive class weighting to prioritize recall for high-risk churn accounts
+    # Positive class weighting prioritizes recall during training;
+    # prior_odds_offset restores calibrated probabilities at inference.
     n_pos = float(y_train.sum())
     n_neg = float(len(y_train) - n_pos)
-    pos_weight = torch.tensor([n_neg / max(n_pos, 1.0)], dtype=torch.float32, device=device)
+    pos_weight_val = n_neg / max(n_pos, 1.0)
+    pos_weight = torch.tensor([pos_weight_val], dtype=torch.float32, device=device)
+    calib_offset = prior_odds_offset(pos_weight_val)
 
     model = ChurnLSTM(
         input_size=len(FEATURE_COLUMNS),
         hidden_size=hidden_size,
         num_layers=num_layers,
         dropout=dropout,
+        calibration_logit_offset=calib_offset,
     ).to(device)
 
     criterion = nn.BCEWithLogitsLoss(pos_weight=pos_weight)
+    val_criterion = nn.BCEWithLogitsLoss()
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
     scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
-        optimizer, mode="max", factor=0.5, patience=4
+        optimizer, mode="min", factor=0.5, patience=4
     )
 
+    y_val_t = torch.from_numpy(y_val).to(device)
+    best_val_loss = float("inf")
     best_val_auc = -1.0
     best_state: dict[str, torch.Tensor] | None = None
     best_epoch = 0
@@ -167,13 +174,26 @@ def train_pipeline(
             total_loss += float(loss.item()) * len(bx)
 
         avg_loss = total_loss / len(train_ds)
-        val_probs = model.predict_proba(X_val_t).cpu().numpy()
+        model.eval()
+        with torch.no_grad():
+            val_cal_logits = model(X_val_t) + calib_offset
+            val_loss = float(val_criterion(val_cal_logits, y_val_t).item())
+            val_probs = torch.sigmoid(val_cal_logits).cpu().numpy()
         val_auc = float(roc_auc_score(y_val, val_probs))
-        scheduler.step(val_auc)
+        scheduler.step(val_loss)
 
-        history.append({"epoch": epoch, "train_loss": round(avg_loss, 4), "val_auc": round(val_auc, 4)})
+        history.append(
+            {
+                "epoch": epoch,
+                "train_loss": round(avg_loss, 4),
+                "val_loss": round(val_loss, 4),
+                "val_auc": round(val_auc, 4),
+            }
+        )
 
-        if val_auc > best_val_auc + 1e-4:
+        # Pick lowest calibrated val_loss so ties at val_auc=1.0 still improve confidence
+        if val_loss < best_val_loss - 1e-4:
+            best_val_loss = val_loss
             best_val_auc = val_auc
             best_epoch = epoch
             best_state = {k: v.detach().clone() for k, v in model.state_dict().items()}
@@ -216,6 +236,7 @@ def train_pipeline(
             "dropout": dropout,
             "seq_len": seq_len,
             "pos_weight": round(float(pos_weight.item()), 4),
+            "calibration_logit_offset": round(calib_offset, 4),
         },
         "splits": {
             "train_customers": len(train_ids),
@@ -224,6 +245,8 @@ def train_pipeline(
             "test_customers": len(test_window_ids),
         },
         "best_epoch": best_epoch,
+        "best_val_loss": round(best_val_loss, 4),
+        "best_val_auc": round(best_val_auc, 4),
         "val_metrics": val_metrics,
         "test_metrics": test_metrics,
         "history": history,

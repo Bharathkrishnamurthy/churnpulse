@@ -14,7 +14,7 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from app.ml.lstm_model import ChurnLSTM, load_checkpoint, save_checkpoint  # noqa: E402
+from app.ml.lstm_model import ChurnLSTM, load_checkpoint, prior_odds_offset, save_checkpoint  # noqa: E402
 from app.ml.predictor import ChurnPredictor  # noqa: E402
 from app.ml.preprocessing import (  # noqa: E402
     FEATURE_COLUMNS,
@@ -80,6 +80,33 @@ def test_lstm_forward_and_checkpoint_roundtrip(tmp_path: Path) -> None:
     assert cfg["seq_len"] == 30
     assert cfg["num_layers"] == 2
     assert torch.allclose(probs, restored.predict_proba(x), atol=1e-6)
+
+
+def test_prior_odds_calibration_roundtrip(tmp_path: Path) -> None:
+    offset = prior_odds_offset(3.0)
+    assert offset < 0.0
+
+    raw_model = ChurnLSTM(input_size=len(FEATURE_COLUMNS), hidden_size=16, num_layers=2, dropout=0.2)
+    cal_model = ChurnLSTM(
+        input_size=len(FEATURE_COLUMNS),
+        hidden_size=16,
+        num_layers=2,
+        dropout=0.2,
+        calibration_logit_offset=offset,
+    )
+    cal_model.load_state_dict(raw_model.state_dict())
+
+    x = torch.randn(3, 30, len(FEATURE_COLUMNS))
+    p_raw = raw_model.predict_proba(x)
+    p_cal = cal_model.predict_proba(x)
+    # Subtracting ln(pos_weight) strictly lowers over-boosted weighted probabilities
+    assert torch.all(p_cal < p_raw)
+
+    ckpt_path = tmp_path / "cal_model.pt"
+    save_checkpoint(cal_model, ckpt_path, seq_len=30)
+    restored, cfg = load_checkpoint(ckpt_path)
+    assert cfg["calibration_logit_offset"] == pytest.approx(offset)
+    assert torch.allclose(p_cal, restored.predict_proba(x), atol=1e-6)
 
 
 def test_predictor_end_to_end(tmp_path: Path) -> None:

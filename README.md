@@ -73,18 +73,19 @@ docker compose exec backend python scripts/train_lstm.py --epochs 45 --seq-len 3
 
 ---
 
-## Verified Project Status (~92% Complete — Core MVP 100% Working)
+## Verified Project Status (~97% Complete — Core MVP + Calibration + Export Live)
 
-- **Tests**: `12/12` passing via `docker compose exec -T backend pytest tests -v` (`11.57s`)
-- **2-Layer PyTorch LSTM (test set)**: `ROC-AUC: 0.9952` · `Recall: 1.0000` · `Precision: 0.6190` · `F1: 0.7647`
+- **Tests**: `13/13` passing via `docker compose exec -T backend pytest tests -v` (includes prior-odds calibration round-trip test)
+- **2-Layer PyTorch LSTM (calibrated test set, `best_epoch=6`)**: `ROC-AUC: 0.9952` · `Precision: 1.0000` · `Recall: 0.9231` · `F1: 0.9600`
+  - Calibrated portfolio split (`300` accounts): `197` Low · `9` Medium · `94` High (avg churn prob `34.0%`)
+  - Exact prior-odds calibration (`-ln(pos_weight)`) + lowest `val_loss` checkpoint selection + `scripts/rescore_all.py` (preserves saved playbooks)
 - **Hybrid RAG Benchmark (`eval_rag.py`)**:
   - Dense (`pgvector` cosine): `Recall@1 = 0.8235` · `Recall@3 = 0.8824` · `Recall@5 = 0.8824`
   - Full-Text (`tsvector` GIN): `Recall@1 = 0.7647` · `Recall@3 = 0.7451` · `Recall@5 = 0.7412`
   - **Hybrid RRF (Dense + FTS)**: **`Recall@1 = 0.8824`** · `Recall@3 = 0.8824` · `Recall@5 = 0.8824`
-- **Playbook Grounding**: `3/3` actions verified (`grounding_rate: 1.0`, `invalid_citations: []`)
+- **Playbook Grounding & Export**: `3/3` actions verified (`grounding_rate: 1.0`, `invalid_citations: []`) · one-click **Save JSON** and **Print / Save PDF** report buttons
 - **Note**: Default local ports in `.env` can be overridden via `POSTGRES_PORT` and `API_PORT` (e.g. `5434` / `8001`).
 
-### Remaining Optional Polish
-- Calibrate LSTM risk-tier thresholds (prior-odds / Platt scaling) so `Low` / `Medium` / `High` accounts are all populated.
+### Remaining Optional Extras
 - Set `GEMINI_API_KEY` in `.env` to switch from the deterministic citation-backed fallback to live Gemini playbooks.
-- Future scope: webhook ingestion, Slack/email high-risk alerts, and playbook JSON/PDF export.
+- Future scope: webhook ingestion and Slack/email high-risk alerts.

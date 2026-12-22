@@ -6,7 +6,9 @@ import {
   Copy,
   Database,
   DollarSign,
+  Download,
   FileUp,
+  Printer,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -31,6 +33,7 @@ import {
 } from "recharts";
 import { api } from "./api";
 import { IngestModal } from "./components/IngestModal";
+import { downloadPlaybookJson, printPlaybookReport } from "./exportPlaybook";
 import type {
   CustomerDetail,
   CustomerSummary,
@@ -394,7 +397,7 @@ export default function App() {
                 ) : (
                   customers.map((c) => {
                     const active = c.customer_id === selectedId;
-                    const probPct = c.churn_probability != null ? Math.round(c.churn_probability * 100) : null;
+                    const probPct = c.churn_probability != null ? c.churn_probability * 100 : null;
                     return (
                       <button
                         key={c.customer_id}
@@ -436,11 +439,11 @@ export default function App() {
                                     ? "bg-amber-500"
                                     : "bg-tealbrand-600"
                                 }`}
-                                style={{ width: `${probPct}%` }}
+                                style={{ width: `${Math.min(100, Math.max(0, probPct))}%` }}
                               />
                             </div>
-                            <span className="w-9 text-right text-[11px] font-semibold text-slate-700">
-                              {probPct}%
+                            <span className="w-11 text-right text-[11px] font-semibold text-slate-700">
+                              {probPct.toFixed(1)}%
                             </span>
                           </div>
                         )}
@@ -664,6 +667,38 @@ export default function App() {
                   {/* Active Playbook View */}
                   {activePlaybook ? (
                     <div className="mt-5 space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2">
+                        <span className="text-xs font-medium text-slate-600">
+                          Save or share this retention plan
+                        </span>
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            onClick={() =>
+                              downloadPlaybookJson(activePlaybook, {
+                                grounding: playbookResult?.grounding_report ?? null,
+                                evidence: playbookResult?.evidence ?? null,
+                              })
+                            }
+                            className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-navy-900 transition hover:bg-slate-100"
+                          >
+                            <Download className="h-3.5 w-3.5 text-tealbrand-700" />
+                            Save JSON
+                          </button>
+                          <button
+                            onClick={() =>
+                              printPlaybookReport(
+                                activePlaybook,
+                                playbookResult?.grounding_report ?? null
+                              )
+                            }
+                            className="inline-flex items-center gap-1.5 rounded-md bg-navy-900 px-2.5 py-1 text-xs font-medium text-white transition hover:bg-navy-800"
+                          >
+                            <Printer className="h-3.5 w-3.5" />
+                            Print / Save PDF
+                          </button>
+                        </div>
+                      </div>
+
                       <div className="rounded-lg border border-teal-100 bg-tealbrand-50/70 p-4">
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-[11px] font-semibold uppercase tracking-wide text-tealbrand-700">

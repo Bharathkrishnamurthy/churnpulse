@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +17,8 @@ class ChurnLSTM(nn.Module):
 
     Forward returns raw logits for numerically stable `BCEWithLogitsLoss`.
     Use `predict_proba` for calibrated churn probabilities in [0, 1].
+    When trained with `pos_weight > 1`, `calibration_logit_offset = -ln(pos_weight)`
+    restores true prior-odds probabilities without losing recall-focused training.
     """
 
     def __init__(
@@ -24,12 +27,14 @@ class ChurnLSTM(nn.Module):
         hidden_size: int = 64,
         num_layers: int = 2,
         dropout: float = 0.3,
+        calibration_logit_offset: float = 0.0,
     ) -> None:
         super().__init__()
         self.input_size = input_size
         self.hidden_size = hidden_size
         self.num_layers = num_layers
         self.dropout = dropout
+        self.calibration_logit_offset = float(calibration_logit_offset)
 
         self.lstm = nn.LSTM(
             input_size=input_size,
@@ -42,7 +47,7 @@ class ChurnLSTM(nn.Module):
         self.fc = nn.Linear(hidden_size, 1)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Accepts (batch, seq_len, input_size), returns (batch,) logits."""
+        """Accepts (batch, seq_len, input_size), returns (batch,) raw logits."""
         lstm_out, _ = self.lstm(x)
         last_hidden = lstm_out[:, -1, :]
         dropped = self.head_dropout(last_hidden)
@@ -51,10 +56,17 @@ class ChurnLSTM(nn.Module):
 
     @torch.no_grad()
     def predict_proba(self, x: torch.Tensor) -> torch.Tensor:
-        """Return churn probabilities in [0, 1] using sigmoid head."""
+        """Return calibrated churn probabilities in [0, 1] using sigmoid head."""
         self.eval()
-        logits = self.forward(x)
+        logits = self.forward(x) + self.calibration_logit_offset
         return torch.sigmoid(logits)
+
+
+def prior_odds_offset(pos_weight: float) -> float:
+    """Exact logit shift restoring calibrated probabilities after pos_weight training."""
+    if pos_weight <= 0:
+        raise ValueError("pos_weight must be positive")
+    return -math.log(pos_weight)
 
 
 def save_checkpoint(
@@ -73,6 +85,7 @@ def save_checkpoint(
             "hidden_size": model.hidden_size,
             "num_layers": model.num_layers,
             "dropout": model.dropout,
+            "calibration_logit_offset": model.calibration_logit_offset,
             "seq_len": seq_len,
             "feature_columns": list(feature_columns),
         },
@@ -94,6 +107,7 @@ def load_checkpoint(
         hidden_size=int(cfg["hidden_size"]),
         num_layers=int(cfg["num_layers"]),
         dropout=float(cfg["dropout"]),
+        calibration_logit_offset=float(cfg.get("calibration_logit_offset", 0.0)),
     )
     model.load_state_dict(checkpoint["state_dict"])
     model.to(device)
