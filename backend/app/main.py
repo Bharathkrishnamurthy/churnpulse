@@ -41,8 +41,9 @@ from app.schemas import (
 )
 
 DEFAULT_PLAYBOOK_QUERY = (
-    "cancellation renewal competitor billing error outage timeout failed "
-    "escalation NPS complaint blocked migration"
+    "cancellation OR cancel OR renewal OR competitor OR billing OR error OR "
+    "outage OR timeout OR failed OR escalation OR NPS OR complaint OR "
+    "blocked OR migration OR termination"
 )
 
 
